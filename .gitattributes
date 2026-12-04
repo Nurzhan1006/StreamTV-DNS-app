@@ -1,0 +1,8 @@
+*.cmd text eol=crlf
+*.go text eol=crlf
+*.exe binary
+*.dll binary
+*.apk binary
+*.syso binary
+*.png binary
+*.ico binary

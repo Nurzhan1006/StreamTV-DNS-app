@@ -1,0 +1,16 @@
+# Данные конкретного магазина — на GitHub не попадают
+devices.json
+webos_keys.json
+tizen_tokens.json
+schedule.json
+startup.log*
+crash.log
+ui_profile*/
+videos/*
+!videos/.gitkeep
+hls_out/*
+!hls_out/.gitkeep
+hls_out_previous/
+hls_staging/
+hls_swap_tmp/
+stills.json
