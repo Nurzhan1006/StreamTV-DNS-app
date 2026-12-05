@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const PROTOCOL_VER = 721;
+    const PROTOCOL_VER = 722;
     const video = document.getElementById("video");
     const splash = document.getElementById("dns-splash");
     const splashText = document.getElementById("splash-text");
@@ -246,6 +246,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function initPlayer() {
         playerStarted = true;
+        lastAdvanceAt = performance.now();
         const verParam = contentVersion ? `?v=${encodeURIComponent(contentVersion)}` : "";
         const masterUrl = `/stream.m3u8${verParam}`;
         const canPlayNative = video.canPlayType("application/vnd.apple.mpegurl") !== "";
@@ -290,6 +291,7 @@ document.addEventListener("DOMContentLoaded", () => {
             hls.on(Hls.Events.ERROR, (_, data) => {
                 if (data && data.fatal) {
                     freezesCount++;
+                    report("HLS: " + data.type + " / " + data.details);
                     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
                         setTimeout(() => { if (hls) hls.startLoad(); }, 2000);
                     } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -306,10 +308,69 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // ==================== ЖУРНАЛ НА СЕРВЕР И САМОВОССТАНОВЛЕНИЕ ====================
+    const reportQueue = [];
+    let lastAdvanceAt = performance.now();
+    let lastSeenVideoTime = -1;
+    let lastHardRestartAt = 0;
+
+    function report(text) {
+        reportQueue.push(String(text).slice(0, 300));
+        if (reportQueue.length > 20) reportQueue.shift();
+        flushReports();
+    }
+    function flushReports() {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        while (reportQueue.length) {
+            try { ws.send(JSON.stringify({ type: "log", msg: reportQueue.shift() })); } catch (e) { return; }
+        }
+    }
+
     video.addEventListener("playing", hideSplash);
     video.addEventListener("timeupdate", () => {
         if (video.currentTime > 0.1) hideSplash();
+        if (video.currentTime !== lastSeenVideoTime) {
+            lastSeenVideoTime = video.currentTime;
+            lastAdvanceAt = performance.now();
+        }
     });
+    video.addEventListener("error", () => {
+        report("ошибка видео: код " + (video.error ? video.error.code : "?"));
+    });
+
+    // Телевизор вернулся из заставки/сна (webOS ставит браузер на паузу) — оживляем плеер
+    function onPageVisible() {
+        if (document.hidden) return;
+        report("страница снова на экране — проверяю видео");
+        lastAdvanceAt = performance.now();
+        if (!ws || ws.readyState === WebSocket.CLOSED) connectWS();
+        video.play().catch(() => { });
+        const t0 = video.currentTime;
+        setTimeout(() => {
+            if (video.currentTime === t0) {
+                report("после возврата видео стоит — перезапуск плеера");
+                lastHardRestartAt = performance.now();
+                initPlayer();
+            }
+        }, 8000);
+    }
+    document.addEventListener("visibilitychange", onPageVisible);
+    window.addEventListener("pageshow", onPageVisible);
+    window.addEventListener("focus", onPageVisible);
+
+    // Жёсткий сторож: видео стоит 30 с — перезапуск плеера, 2 минуты — перезагрузка страницы
+    setInterval(() => {
+        if (!playerStarted || document.hidden) return;
+        const idle = performance.now() - lastAdvanceAt;
+        if (idle > 120000) {
+            report("видео стоит " + Math.round(idle / 1000) + " с — перезагружаю страницу");
+            setTimeout(() => window.location.reload(), 500);
+        } else if (idle > 30000 && performance.now() - lastHardRestartAt > 30000) {
+            report("видео стоит " + Math.round(idle / 1000) + " с — перезапуск плеера");
+            lastHardRestartAt = performance.now();
+            initPlayer();
+        }
+    }, 5000);
     video.addEventListener("ended", () => {
         video.currentTime = 0;
         video.play().catch(() => { });
@@ -620,6 +681,7 @@ document.addEventListener("DOMContentLoaded", () => {
             hls.currentLevel = 0;
         }
 
+        flushReports();
         if (ws && ws.readyState === WebSocket.OPEN && streamDurationSec > 0) {
             const diffMs = video.readyState >= 2
                 ? Math.round(calcSignedDiffSec(getExpectedTimeSec(), video.currentTime) * 1000)
