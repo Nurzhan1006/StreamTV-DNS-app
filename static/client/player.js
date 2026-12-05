@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const PROTOCOL_VER = 722;
+    const PROTOCOL_VER = 723;
     const video = document.getElementById("video");
     const splash = document.getElementById("dns-splash");
     const splashText = document.getElementById("splash-text");
@@ -68,10 +68,31 @@ document.addEventListener("DOMContentLoaded", () => {
     const IDB_STORE = "segments";
     let idbPromise = null;
 
+    // Хранилище браузера на некоторых ТВ (LG) может «зависнуть» и не ответить никогда —
+    // тогда через 2,5 с отключаем кэш и берём видео из сети, а не висим на заставке.
+    function withTimeout(promise, ms, onTimeout) {
+        return new Promise((resolve) => {
+            let done = false;
+            const t = setTimeout(() => {
+                if (done) return;
+                done = true;
+                if (onTimeout) onTimeout();
+                resolve(null);
+            }, ms);
+            promise.then((v) => { if (!done) { done = true; clearTimeout(t); resolve(v); } })
+                .catch(() => { if (!done) { done = true; clearTimeout(t); resolve(null); } });
+        });
+    }
+    function disableIDB(reason) {
+        if (!useIDB) return;
+        useIDB = false;
+        if (typeof report === "function") report("кэш браузера отключён: " + reason);
+    }
+
     function openIDB() {
         if (!useIDB) return Promise.resolve(null);
         if (idbPromise) return idbPromise;
-        idbPromise = new Promise((resolve) => {
+        idbPromise = withTimeout(new Promise((resolve) => {
             try {
                 const req = indexedDB.open(IDB_NAME, 1);
                 req.onupgradeneeded = () => {
@@ -81,17 +102,18 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 };
                 req.onsuccess = () => resolve(req.result);
-                req.onerror = () => { useIDB = false; resolve(null); };
+                req.onerror = () => { disableIDB("ошибка открытия"); resolve(null); };
+                req.onblocked = () => { disableIDB("хранилище заблокировано"); resolve(null); };
             } catch (e) {
-                useIDB = false;
+                disableIDB("исключение при открытии");
                 resolve(null);
             }
-        });
+        }), 2500, () => disableIDB("не отвечает при открытии"));
         return idbPromise;
     }
 
     function idbGet(key) {
-        return openIDB().then((db) => new Promise((resolve) => {
+        return withTimeout(openIDB().then((db) => new Promise((resolve) => {
             if (!db) return resolve(null);
             try {
                 const tx = db.transaction(IDB_STORE, "readonly");
@@ -99,7 +121,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 req.onsuccess = () => resolve(req.result || null);
                 req.onerror = () => resolve(null);
             } catch (e) { resolve(null); }
-        }));
+        })), 2500, () => disableIDB("не отвечает при чтении"));
     }
 
     function idbPut(key, arrayBuffer) {
@@ -108,8 +130,12 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 const tx = db.transaction(IDB_STORE, "readwrite");
                 tx.objectStore(IDB_STORE).put(arrayBuffer, key);
-                tx.onerror = () => { useIDB = false; };
-            } catch (e) { useIDB = false; }
+                tx.onerror = () => {
+                    // переполнено — чистим кэш, чтобы не забивать память ТВ
+                    disableIDB("ошибка записи (возможно, память ТВ заполнена) — кэш очищен");
+                    purgeIDB();
+                };
+            } catch (e) { disableIDB("исключение при записи"); }
         });
     }
 
@@ -339,8 +365,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // Телевизор вернулся из заставки/сна (webOS ставит браузер на паузу) — оживляем плеер
-    function onPageVisible() {
+    function onPageVisible(e) {
         if (document.hidden) return;
+        if (e && e.type === "pageshow" && !e.persisted) return; // обычная первая загрузка страницы
+        if (lastSeenVideoTime < 0) return;                      // видео ещё ни разу не шло — ждём загрузку
         report("страница снова на экране — проверяю видео");
         lastAdvanceAt = performance.now();
         if (!ws || ws.readyState === WebSocket.CLOSED) connectWS();
@@ -356,16 +384,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.addEventListener("visibilitychange", onPageVisible);
     window.addEventListener("pageshow", onPageVisible);
-    window.addEventListener("focus", onPageVisible);
 
     // Жёсткий сторож: видео стоит 30 с — перезапуск плеера, 2 минуты — перезагрузка страницы
     setInterval(() => {
         if (!playerStarted || document.hidden) return;
         const idle = performance.now() - lastAdvanceAt;
-        if (idle > 120000) {
+        const neverPlayed = lastSeenVideoTime < 0.05;
+        const restartAfter = neverPlayed ? 90000 : 30000;
+        const reloadAfter = neverPlayed ? 240000 : 120000;
+        if (idle > reloadAfter) {
             report("видео стоит " + Math.round(idle / 1000) + " с — перезагружаю страницу");
             setTimeout(() => window.location.reload(), 500);
-        } else if (idle > 30000 && performance.now() - lastHardRestartAt > 30000) {
+        } else if (idle > restartAfter && performance.now() - lastHardRestartAt > restartAfter) {
+            if (neverPlayed && useIDB) disableIDB("видео не стартует — пробую без кэша");
             report("видео стоит " + Math.round(idle / 1000) + " с — перезапуск плеера");
             lastHardRestartAt = performance.now();
             initPlayer();
