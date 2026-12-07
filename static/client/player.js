@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const PROTOCOL_VER = 724;
+    const PROTOCOL_VER = 725;
     const video = document.getElementById("video");
     const splash = document.getElementById("dns-splash");
     const splashText = document.getElementById("splash-text");
@@ -291,8 +291,8 @@ document.addEventListener("DOMContentLoaded", () => {
         } else if (window.Hls && Hls.isSupported()) {
             if (hls) { try { hls.destroy(); } catch (e) { } }
             const cfg = {
-                maxBufferLength: isWeakTV ? 15 : 45,
-                maxMaxBufferLength: isWeakTV ? 30 : 90,
+                maxBufferLength: isWeakTV ? 15 : (syncMode === "free" ? 60 : 45),
+                maxMaxBufferLength: isWeakTV ? 30 : (syncMode === "free" ? 120 : 90),
                 backBufferLength: 8,
                 maxBufferSize: isWeakTV ? 15 * 1024 * 1024 : 50 * 1024 * 1024,
                 capLevelToPlayerSize: true,
@@ -407,6 +407,14 @@ document.addEventListener("DOMContentLoaded", () => {
         video.currentTime = 0;
         video.play().catch(() => { });
     });
+    // Свободный режим: за ~0,15 с до конца сами прыгаем в начало, не дожидаясь остановки на «ended»
+    video.addEventListener("timeupdate", () => {
+        if (syncMode !== "free" || !video.duration || !isFinite(video.duration)) return;
+        if (video.duration - video.currentTime < 0.15 && video.duration > 2) {
+            video.currentTime = 0;
+            video.play().catch(() => { });
+        }
+    });
 
     // ==================== ТОЧНАЯ СИНХРОНИЗАЦИЯ (v7.21) ====================
     function getExpectedTimeSec() {
@@ -493,6 +501,15 @@ document.addEventListener("DOMContentLoaded", () => {
         if (video.readyState < 2 || streamDurationSec <= 0) return;
         if (document.hidden) return;
         if (video.paused) video.play().catch(() => { });
+
+        // Свободный режим (канал «Мониторы»): ролик просто идёт по кругу, без подстройки и перемоток
+        if (syncMode === "free") {
+            if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
+            totalSyncChecks++;
+            goodSyncChecks++;
+            updateCornerBadge(0);
+            return;
+        }
 
         const expected = getExpectedTimeSec();
         const diffSec = calcSignedDiffSec(expected, video.currentTime);
@@ -654,6 +671,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 triggerCornerHighlight();
                 return;
             }
+            if (msg.type === "restart_zero" && syncMode === "free") {
+                return; // в свободном режиме «Сброс в 00:00» не дёргает ролик
+            }
             if (msg.type === "restart_zero") {
                 streamEpochStartMs = msg.epoch_start_ms || (hasClock ? performance.now() + clockOffsetMs : Date.now());
                 lastServerTargetSec = 0;
@@ -731,7 +751,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         flushReports();
         if (ws && ws.readyState === WebSocket.OPEN && streamDurationSec > 0) {
-            const diffMs = video.readyState >= 2
+            const diffMs = (syncMode !== "free" && video.readyState >= 2)
                 ? Math.round(calcSignedDiffSec(getExpectedTimeSec(), video.currentTime) * 1000)
                 : 0;
             const syncPct = totalSyncChecks > 0 ? Number(((goodSyncChecks / totalSyncChecks) * 100).toFixed(1)) : 100.0;
