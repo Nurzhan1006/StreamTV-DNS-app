@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const PROTOCOL_VER = 723;
+    const PROTOCOL_VER = 724;
     const video = document.getElementById("video");
     const splash = document.getElementById("dns-splash");
     const splashText = document.getElementById("splash-text");
@@ -23,6 +23,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Параметры потока и синхронизации
     let syncMode = "pll";
     let contentVersion = localStorage.getItem("dns_content_ver") || "";
+    let channelBase = "/"; // папка ролика канала: "/" — «Телевизоры», "/ch/monitors/" — «Мониторы»
     let streamEpochStartMs = 0;
     let streamDurationSec = 0;
     let stills = [];
@@ -274,7 +275,7 @@ document.addEventListener("DOMContentLoaded", () => {
         playerStarted = true;
         lastAdvanceAt = performance.now();
         const verParam = contentVersion ? `?v=${encodeURIComponent(contentVersion)}` : "";
-        const masterUrl = `/stream.m3u8${verParam}`;
+        const masterUrl = `${channelBase}stream.m3u8${verParam}`;
         const canPlayNative = video.canPlayType("application/vnd.apple.mpegurl") !== "";
 
         video.muted = true;
@@ -284,8 +285,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Для Hisense VIDAA пробуем нативный 720p поток (меньше нагрузка на RAM)
         if (isHisense && canPlayNative) {
-            fetch(`/v720.m3u8${verParam}`, { method: "HEAD" })
-                .then((r) => { video.src = r.ok ? `/v720.m3u8${verParam}` : masterUrl; video.play().catch(() => { }); })
+            fetch(`${channelBase}v720.m3u8${verParam}`, { method: "HEAD" })
+                .then((r) => { video.src = r.ok ? `${channelBase}v720.m3u8${verParam}` : masterUrl; video.play().catch(() => { }); })
                 .catch(() => { video.src = masterUrl; video.play().catch(() => { }); });
         } else if (window.Hls && Hls.isSupported()) {
             if (hls) { try { hls.destroy(); } catch (e) { } }
@@ -667,6 +668,22 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             if (msg.type === "sync") {
+                // Канал сменили в панели — берём ролик нового канала
+                if (msg.base && msg.base !== channelBase) {
+                    const switching = playerStarted;
+                    channelBase = msg.base;
+                    if (switching) {
+                        report("смена канала на " + (msg.channel || msg.base));
+                        if (msg.content_version) {
+                            contentVersion = msg.content_version;
+                            try { localStorage.setItem("dns_content_ver", contentVersion); } catch (e) { }
+                        }
+                        if (msg.duration > 0) streamDurationSec = msg.duration;
+                        if (msg.epoch_start_ms > 0) streamEpochStartMs = msg.epoch_start_ms;
+                        initPlayer();
+                        return;
+                    }
+                }
                 if (msg.duration > 0) streamDurationSec = msg.duration;
                 if (msg.epoch_start_ms > 0) streamEpochStartMs = msg.epoch_start_ms;
                 if (Array.isArray(msg.stills)) stills = msg.stills;
