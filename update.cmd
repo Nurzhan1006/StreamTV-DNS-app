@@ -2,27 +2,28 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 set "REPO=https://github.com/Nurzhan1006/StreamTV-DNS-app.git"
-set "GIT=git"
-where git >nul 2>&1 || set "GIT=%ProgramFiles%\Git\cmd\git.exe"
-if not exist "%GIT%" if "%GIT%" neq "git" (
-  echo Устанавливаю Git...
-  winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements
-)
+set "ZIPURL=https://github.com/Nurzhan1006/StreamTV-DNS-app/archive/refs/heads/main.zip"
 
 echo Останавливаю DNS StreamTV...
 taskkill /IM StreamTV_DNS.exe /F >nul 2>&1
 timeout /t 2 >nul
 
-echo Скачиваю обновление с GitHub...
-if not exist ".git" (
-  "%GIT%" init -q
-  "%GIT%" remote add origin "%REPO%"
+rem --- Git есть и программа ставилась через него: обновляемся через Git ---
+set "GIT="
+where git >nul 2>&1 && set "GIT=git"
+if not defined GIT if exist "%ProgramFiles%\Git\cmd\git.exe" set "GIT=%ProgramFiles%\Git\cmd\git.exe"
+if defined GIT if exist ".git" (
+  echo Скачиваю обновление через Git...
+  "%GIT%" fetch --depth 1 origin main && "%GIT%" reset -q --hard FETCH_HEAD && goto done
+  echo Git не сработал — скачиваю архивом...
 )
-"%GIT%" fetch --depth 1 origin main
-if errorlevel 1 goto fail
-"%GIT%" reset -q --hard FETCH_HEAD
+
+rem --- Без Git: скачиваем архив с GitHub и копируем файлы программы поверх ---
+echo Скачиваю обновление архивом с GitHub...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $z=Join-Path $env:TEMP 'stv_update.zip'; $d=Join-Path $env:TEMP 'stv_update'; if(Test-Path $d){Remove-Item $d -Recurse -Force}; Invoke-WebRequest '%ZIPURL%' -OutFile $z -UseBasicParsing; Expand-Archive $z $d -Force; Copy-Item (Join-Path $d 'StreamTV-DNS-app-main\*') '%~dp0' -Recurse -Force; Remove-Item $z,$d -Recurse -Force"
 if errorlevel 1 goto fail
 
+:done
 echo Запускаю программу...
 start "" "%~dp0StreamTV_DNS.exe"
 echo Готово, программа обновлена.

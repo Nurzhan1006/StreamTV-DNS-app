@@ -9,14 +9,18 @@
 Откройте **PowerShell** (Пуск → введите «PowerShell») и вставьте:
 
 ```powershell
-winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; & "$env:ProgramFiles\Git\cmd\git.exe" clone https://github.com/Nurzhan1006/StreamTV-DNS-app.git C:\StreamTV-DNS; C:\StreamTV-DNS\install.cmd
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; iwr https://github.com/Nurzhan1006/StreamTV-DNS-app/archive/refs/heads/main.zip -OutFile $env:TEMP\stv.zip -UseBasicParsing; Expand-Archive $env:TEMP\stv.zip $env:TEMP\stv -Force; md C:\StreamTV-DNS -Force | Out-Null; Copy-Item $env:TEMP\stv\StreamTV-DNS-app-main\* C:\StreamTV-DNS -Recurse -Force; C:\StreamTV-DNS\install.cmd
 ```
 
-Программа установится в `C:\StreamTV-DNS`, появится ярлык на рабочем столе и в автозагрузке.
+Команда не требует Git и winget: скачивает архив программы, распаковывает в `C:\StreamTV-DNS`,
+создаёт ярлык на рабочем столе и в автозагрузке и запускает программу.
 Если Windows спросит про брандмауэр — нажмите «Разрешить доступ».
 
-**Без Git:** зелёная кнопка **Code → Download ZIP**, распакуйте архив целиком
-и запустите `install.cmd`.
+**Если команда не сработала:** откройте в браузере страницу репозитория, нажмите зелёную
+кнопку **Code → Download ZIP**, распакуйте архив в `C:\StreamTV-DNS` и запустите `install.cmd`.
+
+> Пересылаете команду через WhatsApp/Telegram? Отправляйте её файлом или проверьте,
+> что мессенджер не заменил символы — иначе PowerShell её не поймёт.
 
 ## Обновление
 
